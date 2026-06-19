@@ -381,22 +381,85 @@ def start_bot():
         if message.author.bot:
             return
 
-        if isinstance(message.channel, discord.DMChannel):
-            return
-
-        if message.channel.id != TARGET_CHANNEL_ID:
-            return
-
-        LAST_CHANNEL = message.channel
-        if hasattr(message.author, 'voice'):
-            LAST_USER_VOICE_STATE = message.author.voice
-
         content = message.content.strip()
         uid = message.author.id
         content_lower = content.lower()
 
         if content in ["", ".", "..."]:
             return
+
+        # ===================================================
+        # DM TRADE RESPONSE (Handle before channel check)
+        # ===================================================
+        if isinstance(message.channel, discord.DMChannel):
+            if content_lower in ["!agree", "!decline"]:
+                target_id = message.author.id
+
+                if target_id in active_trades:
+                    trade_data = active_trades[target_id]
+                    guild = bot.get_guild(trade_data["guild_id"])
+                    origin_channel = bot.get_channel(trade_data["channel_id"])
+                    
+                    if not guild:
+                        await message.reply("❌ Error: Server not found.")
+                        return
+
+                    initiator = guild.get_member(trade_data["initiator_id"])
+                    target_member = guild.get_member(target_id)
+                    take_role = guild.get_role(trade_data["take_role_id"])
+                    give_role = guild.get_role(trade_data["give_role_id"])
+
+                    if content_lower == "!decline":
+                        await message.reply("🛑 You declined the trade.")
+                        if initiator:
+                            try:
+                                await initiator.send(f"❌ **{target_member.display_name}** declined your trade.")
+                            except: pass
+                        if origin_channel:
+                            await origin_channel.send(f"❌ <@{target_member.id}> declined the trade.")
+                        del active_trades[target_id]
+                        return
+
+                    if not initiator or not target_member or not take_role or not give_role:
+                        await message.reply("❌ Error: Trade data invalid.")
+                        del active_trades[target_id]
+                        return
+
+                    try:
+                        await target_member.remove_roles(take_role, reason="Trade executed.")
+                        await target_member.add_roles(give_role, reason="Trade executed.")
+                        
+                        await initiator.remove_roles(give_role, reason="Trade executed.")
+                        await initiator.add_roles(take_role, reason="Trade executed.")
+
+                        await message.reply(f"✅ Trade complete! You got **{take_role.name}**!")
+                        
+                        try:
+                            await initiator.send(f"🎉 Trade approved! You got **{take_role.name}**!")
+                        except: pass
+                        
+                        if origin_channel:
+                            await origin_channel.send(f"🤝 **Trade Complete!** <@{initiator.id}> and <@{target_member.id}> swapped roles!")
+                    
+                    except discord.Forbidden:
+                        await message.reply("❌ Permission Error: I can't modify roles.")
+                        if origin_channel:
+                            await origin_channel.send(f"❌ Trade failed: Permission issue.")
+                    
+                    del active_trades[target_id]
+                else:
+                    await message.reply("❌ No active trades.")
+            return
+
+        # ===================================================
+        # MAIN CHANNEL ONLY (Skip DMs from here on)
+        # ===================================================
+        if message.channel.id != TARGET_CHANNEL_ID:
+            return
+
+        LAST_CHANNEL = message.channel
+        if hasattr(message.author, 'voice'):
+            LAST_USER_VOICE_STATE = message.author.voice
 
         # ===================================================
         # ROLE SHOP SYSTEM
@@ -520,7 +583,7 @@ def start_bot():
             return
 
         # ===================================================
-        # TRADING SYSTEM - TRADEABLE ROLES
+        # TRADING SYSTEM - TRADEABLE ROLES (Using Codes)
         # ===================================================
 
         if content_lower.startswith("!trade"):
@@ -538,24 +601,22 @@ def start_bot():
 
             # Get tradeable roles the target has
             target_tradeable_roles = []
-            for role in target_member.roles:
-                if not role.is_default():
-                    for trade_code, trade_info in tradeable_roles.items():
-                        if trade_info["role_id"] == role.id:
-                            target_tradeable_roles.append((role, trade_code, trade_info))
-                            break
+            for code, trade_info in tradeable_roles.items():
+                role = message.guild.get_role(trade_info["role_id"])
+                if role and role in target_member.roles:
+                    target_tradeable_roles.append((code, role, trade_info))
 
             if not target_tradeable_roles:
                 await message.reply(f"❌ **{target_member.display_name}** has no tradeable roles.")
                 return
 
-            roles_list_str = "\n".join([f"• `{info['role_name']}`" for role, code, info in target_tradeable_roles])
+            roles_list_str = "\n".join([f"• `{code}` - {info['role_name']}" for code, role, info in target_tradeable_roles])
             pending_takes[uid] = {"target_member": target_member, "guild": message.guild, "tradeable_roles": target_tradeable_roles}
             
             await message.reply(
                 f"**Choose a role to take** from **{target_member.display_name}**:\n"
                 f"{roles_list_str}\n\n"
-                f"*Type `!take <role name>` to proceed.*"
+                f"*Type `!take <code>` to proceed.*"
             )
             return
 
@@ -564,22 +625,24 @@ def start_bot():
                 await message.reply("❌ Run `!trade @user` first.")
                 return
 
-            role_query = content[6:].strip().lower()
+            code_query = content[6:].strip().upper()
             trade_context = pending_takes[uid]
             target_member = trade_context["target_member"]
             guild = trade_context["guild"]
             tradeable_roles_list = trade_context["tradeable_roles"]
 
+            matched_code = None
             matched_role = None
             matched_info = None
-            for role, code, info in tradeable_roles_list:
-                if info["role_name"].lower() == role_query:
+            for code, role, info in tradeable_roles_list:
+                if code.upper() == code_query:
+                    matched_code = code
                     matched_role = role
                     matched_info = info
                     break
 
-            if not matched_role:
-                await message.reply(f"❌ Role not found. Type the exact name displayed.")
+            if not matched_code:
+                await message.reply(f"❌ Code not found. Choose from the codes displayed above.")
                 return
 
             initiator_member = guild.get_member(uid)
@@ -591,22 +654,22 @@ def start_bot():
 
             # Get user's tradeable roles
             my_tradeable_roles = []
-            for role in initiator_roles:
-                for trade_code, trade_info in tradeable_roles.items():
-                    if trade_info["role_id"] == role.id:
-                        my_tradeable_roles.append((role, trade_code, trade_info))
-                        break
+            for code, trade_info in tradeable_roles.items():
+                role = guild.get_role(trade_info["role_id"])
+                if role and role in initiator_member.roles:
+                    my_tradeable_roles.append((code, role, trade_info))
 
             if not my_tradeable_roles:
                 await message.reply("❌ You have no tradeable roles.")
                 del pending_takes[uid]
                 return
 
-            my_roles_str = "\n".join([f"• `{info['role_name']}`" for role, code, info in my_tradeable_roles])
+            my_roles_str = "\n".join([f"• `{code}` - {info['role_name']}" for code, role, info in my_tradeable_roles])
             pending_gives[uid] = {
                 "target_member": target_member,
                 "guild": guild,
                 "take_role": matched_role,
+                "take_code": matched_code,
                 "my_tradeable_roles": my_tradeable_roles
             }
             del pending_takes[uid]
@@ -615,7 +678,7 @@ def start_bot():
                 f"🔒 Selected: **{matched_info['role_name']}**.\n"
                 f"**What will you give?** Pick one of your tradeable roles:\n"
                 f"{my_roles_str}\n\n"
-                f"*Type `!give <role name>` to proceed.*"
+                f"*Type `!give <code>` to proceed.*"
             )
             return
 
@@ -624,23 +687,26 @@ def start_bot():
                 await message.reply("❌ Run `!trade @user` first.")
                 return
 
-            role_query = content[6:].strip().lower()
+            code_query = content[6:].strip().upper()
             context = pending_gives[uid]
             target_member = context["target_member"]
             guild = context["guild"]
             take_role = context["take_role"]
+            take_code = context["take_code"]
             my_tradeable_roles = context["my_tradeable_roles"]
 
+            matched_give_code = None
             matched_give_role = None
             matched_give_info = None
-            for role, code, info in my_tradeable_roles:
-                if info["role_name"].lower() == role_query:
+            for code, role, info in my_tradeable_roles:
+                if code.upper() == code_query:
+                    matched_give_code = code
                     matched_give_role = role
                     matched_give_info = info
                     break
 
-            if not matched_give_role:
-                await message.reply("❌ Role not found. Type the exact name displayed.")
+            if not matched_give_code:
+                await message.reply("❌ Code not found. Choose from the codes displayed above.")
                 return
 
             # Send trade proposal to target
@@ -670,68 +736,6 @@ def start_bot():
             except discord.Forbidden:
                 await message.reply(f"❌ Cannot send DM to **{target_member.display_name}**.")
                 del active_trades[target_member.id]
-            return
-
-        # DM Trade Response
-        if isinstance(message.channel, discord.DMChannel):
-            content_lower = message.content.strip().lower()
-            target_id = message.author.id
-
-            if content_lower in ["!agree", "!decline"]:
-                if target_id in active_trades:
-                    trade_data = active_trades[target_id]
-                    guild = bot.get_guild(trade_data["guild_id"])
-                    origin_channel = bot.get_channel(trade_data["channel_id"])
-                    
-                    if not guild:
-                        await message.reply("❌ Error: Server not found.")
-                        return
-
-                    initiator = guild.get_member(trade_data["initiator_id"])
-                    target_member = guild.get_member(target_id)
-                    take_role = guild.get_role(trade_data["take_role_id"])
-                    give_role = guild.get_role(trade_data["give_role_id"])
-
-                    if content_lower == "!decline":
-                        await message.reply("🛑 You declined the trade.")
-                        if initiator:
-                            try:
-                                await initiator.send(f"❌ **{target_member.display_name}** declined your trade.")
-                            except: pass
-                        if origin_channel:
-                            await origin_channel.send(f"❌ <@{target_member.id}> declined the trade.")
-                        del active_trades[target_id]
-                        return
-
-                    if not initiator or not target_member or not take_role or not give_role:
-                        await message.reply("❌ Error: Trade data invalid.")
-                        del active_trades[target_id]
-                        return
-
-                    try:
-                        await target_member.remove_roles(take_role, reason="Trade executed.")
-                        await target_member.add_roles(give_role, reason="Trade executed.")
-                        
-                        await initiator.remove_roles(give_role, reason="Trade executed.")
-                        await initiator.add_roles(take_role, reason="Trade executed.")
-
-                        await message.reply(f"✅ Trade complete! You got **{take_role.name}**!")
-                        
-                        try:
-                            await initiator.send(f"🎉 Trade approved! You got **{take_role.name}**!")
-                        except: pass
-                        
-                        if origin_channel:
-                            await origin_channel.send(f"🤝 **Trade Complete!** <@{initiator.id}> and <@{target_member.id}> swapped roles!")
-                    
-                    except discord.Forbidden:
-                        await message.reply("❌ Permission Error: I can't modify roles.")
-                        if origin_channel:
-                            await origin_channel.send(f"❌ Trade failed: Permission issue.")
-                    
-                    del active_trades[target_id]
-                else:
-                    await message.reply("❌ No active trades.")
             return
 
         if content_lower in ["!balance", "!wallet", "!cash"]:
