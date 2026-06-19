@@ -314,7 +314,7 @@ def start_bot():
                     give_role = guild.get_role(trade_data["give_role_id"])
 
                     if content_lower == "!decline":
-                        await message.reply("🛑 You declined the deal layout. Request killed.")
+                        await message.reply("🛑 You declined the deal. Request cancelled.")
                         if initiator:
                             try:
                                 await initiator.send(f"❌ Your role trade request with **{target_member.display_name}** was declined.")
@@ -337,23 +337,23 @@ def start_bot():
                         await initiator.remove_roles(give_role, reason="Trade executed.")
                         await initiator.add_roles(take_role, reason="Trade executed.")
 
-                        await message.reply(f"✅ Trade complete! Swapped **{take_role.name}** for **{give_role.name}**.")
+                        await message.reply(f"✅ Trade complete! You swapped **{take_role.name}** for **{give_role.name}**.")
                         
                         try:
                             await initiator.send(f"🎉 Trade approved! You received **{take_role.name}** from **{target_member.display_name}**.")
                         except: pass
                         
                         if origin_channel:
-                            await origin_channel.send(f"🤝 **Trade Complete!** <@{initiator.id}> and <@{target_member.id}> have successfully swapped the **{take_role.name}** and **{give_role.name}** roles.")
+                            await origin_channel.send(f"🤝 **Trade Complete!** <@{initiator.id}> and <@{target_member.id}> have successfully swapped **{take_role.name}** and **{give_role.name}**.")
                     
                     except discord.Forbidden:
-                        await message.reply("❌ System Permission Mismatch: Check role hierarchy positioning rules.")
+                        await message.reply("❌ Permission Error: Check role hierarchy positioning.")
                         if origin_channel:
-                            await origin_channel.send(f"❌ Swap processing failed between <@{initiator.id}> and <@{target_member.id}> due to missing admin permissions.")
+                            await origin_channel.send(f"❌ Trade failed between <@{initiator.id}> and <@{target_member.id}> due to permission issues.")
                     
                     del active_trades[target_id]
                 else:
-                    await message.reply("❌ You do not have any active transaction files waiting for verification.")
+                    await message.reply("❌ You do not have any active trade waiting for approval.")
             return
 
         if message.channel.id != TARGET_CHANNEL_ID:
@@ -371,8 +371,10 @@ def start_bot():
             return
 
         # ===================================================
-        # PREFIX ECONOMY & INTERACTIVE TRADING ENGINE
+        # IMPROVED ROLE TRADING SYSTEM
         # ===================================================
+        
+        # Step 1: !trade @user - Initiate trade and choose role to take
         if content_lower.startswith("!trade"):
             if not message.mentions:
                 await message.reply("⚠️ Usage: `!trade @user`")
@@ -380,30 +382,32 @@ def start_bot():
             
             target_member = message.mentions[0]
             if target_member.id == uid:
-                await message.reply("💀 You cannot negotiate a trading deal with yourself.")
+                await message.reply("💀 You cannot trade with yourself.")
                 return
             if target_member.bot:
-                await message.reply("❌ Bots do not hold tradeable status values.")
+                await message.reply("❌ Bots cannot participate in trades.")
                 return
 
             target_roles = [r for r in target_member.roles if not r.is_default()]
             if not target_roles:
-                await message.reply(f"❌ **{target_member.display_name}** holds zero valid custom configuration roles.")
+                await message.reply(f"❌ **{target_member.display_name}** has no custom roles to trade.")
                 return
 
             roles_list_str = "\n".join([f"• `{r.name}`" for r in target_roles])
             pending_takes[uid] = {"target_member": target_member, "guild": message.guild}
             
             await message.reply(
-                f"**Choose a role to take** from **{target_member.display_name}**:\n"
+                f"✅ You want to trade with **{target_member.display_name}**!\n\n"
+                f"**Choose a role to TAKE** from them:\n"
                 f"{roles_list_str}\n\n"
-                f"*Type `!take <Role Name>` to proceed.*"
+                f"*Type `!take <Role Name>` to continue.*"
             )
             return
 
+        # Step 2: !take <role_name> - Select the role you want to take
         if content_lower.startswith("!take "):
             if uid not in pending_takes:
-                await message.reply("❌ Process error. Run `!trade @user` first.")
+                await message.reply("❌ Error: Run `!trade @user` first.")
                 return
 
             role_query = content[6:].strip().lower()
@@ -413,13 +417,17 @@ def start_bot():
 
             matched_role = next((r for r in target_member.roles if r.name.lower() == role_query), None)
             if not matched_role:
-                await message.reply(f"❌ Name string mismatch. Type the exact role name displayed.")
+                roles_list_str = "\n".join([f"• `{r.name}`" for r in target_member.roles if not r.is_default()])
+                await message.reply(
+                    f"❌ Role not found. Available roles from **{target_member.display_name}**:\n"
+                    f"{roles_list_str}"
+                )
                 return
 
             initiator_member = guild.get_member(uid)
             initiator_roles = [r for r in initiator_member.roles if not r.is_default()]
             if not initiator_roles:
-                await message.reply("❌ Cancelled: You have no customizable roles to offer back.")
+                await message.reply("❌ Error: You have no custom roles to offer in return.")
                 del pending_takes[uid]
                 return
 
@@ -432,16 +440,17 @@ def start_bot():
             del pending_takes[uid]
 
             await message.reply(
-                f"🔒 Selected: **{matched_role.name}**.\n"
-                f"**What will you give?** Pick one of your roles below:\n"
+                f"✅ You selected: **{matched_role.name}**\n\n"
+                f"**What will you GIVE?** Pick one of your roles:\n"
                 f"{my_roles_str}\n\n"
-                f"*Type `!give <Role Name>` to view the layout invoice overview.*"
+                f"*Type `!give <Role Name>` to send the trade proposal.*"
             )
             return
 
+        # Step 3: !give <role_name> - Select the role you'll give and send DM proposal
         if content_lower.startswith("!give "):
             if uid not in pending_gives:
-                await message.reply("❌ Sequence tracking failure. Run `!trade @user` first.")
+                await message.reply("❌ Error: Run `!trade @user` and `!take` first.")
                 return
 
             role_query = content[6:].strip().lower()
@@ -453,10 +462,14 @@ def start_bot():
             initiator_member = guild.get_member(uid)
             matched_role = next((r for r in initiator_member.roles if r.name.lower() == role_query), None)
             if not matched_role:
-                await message.reply("❌ Name string mismatch. Type the exact title of your role layout.")
+                roles_list_str = "\n".join([f"• `{r.name}`" for r in initiator_member.roles if not r.is_default()])
+                await message.reply(
+                    f"❌ Role not found. Your available roles:\n"
+                    f"{roles_list_str}"
+                )
                 return
 
-            # Map trade payload into memory block database
+            # Store the trade proposal
             active_trades[target_member.id] = {
                 "initiator_id": uid,
                 "channel_id": message.channel.id,
@@ -466,30 +479,32 @@ def start_bot():
             }
             del pending_gives[uid]
 
-            # Send local private view directly back inside text channel (ephemeral-like text fallback)
-            await message.response.send_message(
-                f"📝 **Private Trade Review Setup Block**\n"
-                f"• Target Partner: **{target_member.display_name}**\n"
-                f"• System Role Taking: `{take_role.name}`\n"
-                f"• System Role Giving: `{matched_role.name}`\n"
-                f"━━━━━━━━━━━━━━━━━━━\n"
-                f"Package out. Awaiting authorization confirmation.",
-                ephemeral=True
+            # Send confirmation to initiator
+            await message.reply(
+                f"📝 **Trade Proposal Summary**\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"👤 Trading with: **{target_member.display_name}**\n"
+                f"📥 You will RECEIVE: `{take_role.name}`\n"
+                f"📤 You will GIVE: `{matched_role.name}`\n"
+                f"━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"✨ Proposal sent! Awaiting their response..."
             )
 
-            # Send verification choices over to DM tracking queue block
+            # Send DM to target user
             try:
                 await target_member.send(
                     f"🔔 **Incoming Role Trade Request!**\n"
-                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"👤 User **{initiator_member.display_name}** wants to trade with you.\n\n"
-                    f"📤 They will **TAKE**: `{take_role.name}`\n"
-                    f"📥 They will **GIVE**: `{matched_role.name}`\n"
-                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                    f"👉 *Type `!agree` to confirm the swap, or type `!decline` to cancel it.*"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"👤 **{initiator_member.display_name}** wants to trade with you!\n\n"
+                    f"📤 They will **GIVE YOU**: `{take_role.name}`\n"
+                    f"📥 They will **TAKE FROM YOU**: `{matched_role.name}`\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"⚡ **React now:**\n"
+                    f"• Type `!agree` to accept the trade\n"
+                    f"• Type `!decline` to reject it"
                 )
             except discord.Forbidden:
-                await message.reply(f"❌ Routing Fault: Cannot dispatch DM payload verification tracking configuration to **{target_member.display_name}**.")
+                await message.reply(f"❌ Error: Cannot send DM to **{target_member.display_name}**. They may have DMs disabled.")
                 del active_trades[target_member.id]
             return
 
@@ -513,16 +528,16 @@ def start_bot():
                     abilities_str = ", ".join(active_abilities) if active_abilities else "None"
                     
                     await message.reply(
-                        f"📊 **Database File Summary for ID: {target_id}**\n"
+                        f"📊 **User Profile for ID: {target_id}**\n"
                         f"━━━━━━━━━━━━━━━━━━\n"
                         f"🪙 Coins Balance: **{t_coins}**\n"
-                        f"📉 Message Token Limit: **{t_limit}**\n"
-                        f"✨ Unlocked Upgrades: *{abilities_str}*"
+                        f"📉 Message Limit: **{t_limit}**\n"
+                        f"✨ Unlocked Abilities: *{abilities_str}*"
                     )
                 except ValueError:
-                    await message.reply("❌ Invalid User ID structural parameters provided.")
+                    await message.reply("❌ Invalid User ID provided.")
             else:
-                await message.reply("❌ Access Denied: Admin clearing permission level mismatch.")
+                await message.reply("❌ Access Denied: Admin only.")
             return
 
         if content_lower in ["!balance", "!wallet", "!cash"]:
@@ -540,20 +555,20 @@ def start_bot():
 
         if content_lower == "!shop":
             await message.reply(
-                "🛒 **BART'S ILLEGAL GOODS MARKETPLACE** 🛒\n"
+                "🛒 **BART'S MARKETPLACE** 🛒\n"
                 "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
                 "🔹 `!buy limit` | **Cost: 50 Coins**\n"
-                "   ↳ Extends your structural chat limit by +15 extra messages.\n\n"
+                "   ↳ Extends your chat limit by +15 messages.\n\n"
                 "🔹 `!buy vc` | **Cost: 100 Coins**\n"
-                "   ↳ Unlocks the permanent ability to command: `bart join the vc`.\n\n"
+                "   ↳ Unlock the ability to command: `bart join the vc`.\n\n"
                 "🔹 `!buy stealth` | **Cost: 250 Coins**\n"
-                "   ↳ Permanent immunity from limit checks! Messages never drain your token bal.\n\n"
+                "   ↳ Permanent immunity from limit checks!\n\n"
                 "🔹 `!buy friendship` | **Cost: 500 Coins**\n"
-                "   ↳ Hardcodes Bart into fundamentally taking you as a close companion across chats.\n\n"
+                "   ↳ Bart treats you as a close companion.\n\n"
                 "🔹 `!buy ultimate` | **Cost: 1000 Coins**\n"
-                "   ↳ Instant massive injection. Blows your immediate token limit up to 100.\n"
+                "   ↳ Boost your limit to 100 instantly.\n"
                 "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-                "*Type the exact phrase matching your choice to execute a purchase!*"
+                "*Type the exact phrase to purchase!*"
             )
             return
 
@@ -570,49 +585,49 @@ def start_bot():
             }
 
             if item not in shop_catalog:
-                await message.reply("💀 That item doesn't exist in my network file layout. Use `!shop`.")
+                await message.reply("💀 That item doesn't exist. Use `!shop`.")
                 return
 
             cost = shop_catalog[item]
             if coins < cost:
-                await message.reply(f"❌ You are short on liquid cash. Need **{cost} Coins**, but you only possess **{coins}**.")
+                await message.reply(f"❌ Not enough coins! Need **{cost}**, you have **{coins}**.")
                 return
 
             if item == "limit":
                 user_limits[uid] = user_limits.get(uid, DEFAULT_LIMIT) + 15
                 add_coins(uid, -cost)
                 save_economy()
-                await message.reply(f"✅ Spent {cost} Coins. Your local limit rose by +15!")
+                await message.reply(f"✅ Spent {cost} Coins. Limit increased by +15!")
             
             elif item == "vc":
                 if check_permission(uid, "vc_access"):
-                    await message.reply("❌ Network Error: Data payload indicates you already possess VC permissions.")
+                    await message.reply("❌ You already have VC access!")
                     return
                 grant_permission(uid, "vc_access", True)
                 add_coins(uid, -cost)
-                await message.reply(f"✅ Spent {cost} Coins. You can now command me via `bart join the vc`.")
+                await message.reply(f"✅ Spent {cost} Coins. You can now command `bart join the vc`.")
 
             elif item == "stealth":
                 if check_permission(uid, "stealth_pass"):
-                    await message.reply("❌ Already cloaked inside systemic records.")
+                    await message.reply("❌ You already have Stealth Pass!")
                     return
                 grant_permission(uid, "stealth_pass", True)
                 add_coins(uid, -cost)
-                await message.reply(f"✅ Spent {cost} Coins! Your account is now operating on zero limit-drain rules.")
+                await message.reply(f"✅ Spent {cost} Coins! Your account now has zero limit drain.")
 
             elif item == "friendship":
                 if check_permission(uid, "friendship"):
-                    await message.reply("❌ We are already homies, no refunds on affection.")
+                    await message.reply("❌ We are already homies!")
                     return
                 grant_permission(uid, "friendship", True)
                 add_coins(uid, -cost)
-                await message.reply(f"✅ Spent {cost} Coins. Data profile parsed. We are officially tight now.")
+                await message.reply(f"✅ Spent {cost} Coins. We are officially tight now.")
 
             elif item == "ultimate":
                 user_limits[uid] = 100
                 add_coins(uid, -cost)
                 save_economy()
-                await message.reply(f"✅ Spent {cost} Coins. Limit override complete. Available chat capacity: **100**.")
+                await message.reply(f"✅ Spent {cost} Coins. Your limit is now **100**!")
 
             return
 
@@ -636,7 +651,7 @@ def start_bot():
                 asyncio.create_task(delayed_vc_entry())
                 return  
             else:
-                await message.reply("❌ Access Denied. Purchase access via `!buy vc` first.")
+                await message.reply("❌ Access Denied. Buy VC access with `!buy vc`.")
                 return
 
         if (message.mentions or message.role_mentions) and "bart" not in content_lower:
@@ -650,7 +665,7 @@ def start_bot():
             if uid not in regeneration_trackers:
                 regeneration_trackers.add(uid)
                 asyncio.create_task(regenerate_user_limit(uid))
-            await message.reply("❌ Out of limits! Check your balance with `!balance` or top up using `!shop`.")
+            await message.reply("❌ Out of limits! Check `!balance` or buy more with `!shop`.")
             return  
 
         if uid not in activated_users:
