@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox, simpledialog, ttk
 import threading
 import discord
 import requests
@@ -28,7 +28,7 @@ DISCORD_TOKEN = ""
 OPENROUTER_API_KEY = ""
 
 AUTHORIZED_USERS = {1507727597428146317}
-TARGET_CHANNEL_ID = 1517569331255312607  # The only allowed text channel
+TARGET_CHANNEL_ID = 1517569331255312607
 
 BOT_MODE = "normal"
 STEALTH_MODE = False
@@ -39,27 +39,33 @@ LAST_USER_VOICE_STATE = None
 SOUNDS_DIR = "sounds"
 channel_active_users = {}
 
-# Trade tracking state structure
 active_trades = {}
 pending_takes = {}
 pending_gives = {}
 
 # Role Shop System
 ROLE_SHOP_FILE = "role_shop.json"
-role_shop = {}  # { "001": { "role_id": 123456789, "role_name": "...", "price": 100, "tradeable": True, "sellable": True }, ... }
-user_inventory = {}  # { user_id: { "001": {...}, ... }, ... }
+role_shop = {}
+user_inventory = {}
 
-# User Trade Status Settings
+# Tradeable Roles (separate from shop)
+TRADEABLE_ROLES_FILE = "tradeable_roles.json"
+tradeable_roles = {}  # { "001": { "role_id": 123456789, "role_name": "...", "tradeable": True }, ... }
+
 TRADE_STATUS_FILE = "trade_status.json"
-user_trade_settings = {}  # { user_id: { "accept_trades": "all" or "friends" or "none" }, ... }
+user_trade_settings = {}
 
 ECONOMY_FILE = "economy.json"
 user_wallets = {}
 user_permissions = {}
 
+# Bot Personality
+BOT_PERSONALITY = "You are XBot. No AI assistant behavior. No roleplay actions."
+PERSONALITY_FILE = "personality.json"
+
 # Load all persistent data
 def load_all_data():
-    global role_shop, user_inventory, user_trade_settings, user_wallets, user_permissions, user_limits
+    global role_shop, user_inventory, user_trade_settings, user_wallets, user_permissions, user_limits, tradeable_roles, BOT_PERSONALITY
     
     if os.path.exists(ROLE_SHOP_FILE):
         try:
@@ -67,6 +73,13 @@ def load_all_data():
                 role_shop = json.load(f)
         except Exception as e:
             print("Failed to load role shop:", e)
+    
+    if os.path.exists(TRADEABLE_ROLES_FILE):
+        try:
+            with open(TRADEABLE_ROLES_FILE, "r") as f:
+                tradeable_roles = json.load(f)
+        except Exception as e:
+            print("Failed to load tradeable roles:", e)
     
     if os.path.exists("user_inventory.json"):
         try:
@@ -93,6 +106,14 @@ def load_all_data():
                 user_limits = {int(k): v for k, v in data.get("limits", {}).items()}
         except Exception as e:
             print("Failed to load economy:", e)
+    
+    if os.path.exists(PERSONALITY_FILE):
+        try:
+            with open(PERSONALITY_FILE, "r") as f:
+                data = json.load(f)
+                BOT_PERSONALITY = data.get("personality", BOT_PERSONALITY)
+        except Exception as e:
+            print("Failed to load personality:", e)
 
 load_all_data()
 
@@ -102,6 +123,13 @@ def save_role_shop():
             json.dump(role_shop, f, indent=2)
     except Exception as e:
         print("Failed to save role shop:", e)
+
+def save_tradeable_roles():
+    try:
+        with open(TRADEABLE_ROLES_FILE, "w") as f:
+            json.dump(tradeable_roles, f, indent=2)
+    except Exception as e:
+        print("Failed to save tradeable roles:", e)
 
 def save_user_inventory():
     try:
@@ -127,6 +155,13 @@ def save_economy():
             }, f)
     except Exception as e:
         print("Failed to save economy:", e)
+
+def save_personality():
+    try:
+        with open(PERSONALITY_FILE, "w") as f:
+            json.dump({"personality": BOT_PERSONALITY}, f)
+    except Exception as e:
+        print("Failed to save personality:", e)
 
 def get_coins(uid):
     if uid not in user_wallets:
@@ -169,11 +204,8 @@ def format_memory(channel_id):
 # PERSONALITY SYSTEM
 # =========================
 
-DEFAULT_PERSONALITY = "You are XBot. No AI assistant behavior. No roleplay actions."
-
 def get_personality():
-    text = personality_entry.get("1.0", tk.END).strip()
-    return text if text else DEFAULT_PERSONALITY
+    return BOT_PERSONALITY
 
 # =========================
 # AI FUNCTION (TEXT ONLY)
@@ -406,7 +438,6 @@ def start_bot():
                 await message.reply(f"❌ You already own **{role_info['role_name']}**!")
                 return
 
-            # Get the user and assign the role
             try:
                 member = message.guild.get_member(uid)
                 if not member:
@@ -418,10 +449,7 @@ def start_bot():
                     await message.reply("❌ Error: Role not found in server.")
                     return
 
-                # Add role to user
                 await member.add_roles(role, reason="Purchased from shop")
-
-                # Add to inventory
                 user_inventory[uid][code] = role_info.copy()
                 add_coins(uid, -price)
                 save_user_inventory()
@@ -438,25 +466,25 @@ def start_bot():
                 await message.reply("❌ Your inventory is empty.")
                 return
 
-            tradeable_roles = []
-            sellable_roles = []
+            tradeable_roles_list = []
+            sellable_roles_list = []
 
             for code, info in user_inventory[uid].items():
                 role_str = f"**[{code}]** {info['role_name']} - **{info['price']} Coins**"
                 if info.get("tradeable", False):
-                    tradeable_roles.append(role_str)
+                    tradeable_roles_list.append(role_str)
                 if info.get("sellable", False):
-                    sellable_roles.append(role_str + f" (Sell for: **{info['price'] // 2} Coins**)")
+                    sellable_roles_list.append(role_str + f" (Sell for: **{info['price'] // 2} Coins**)")
 
             inventory_text = "📦 **YOUR INVENTORY**\n━━━━━━━━━━━━━━━━━━━━━━\n"
 
-            if tradeable_roles:
-                inventory_text += f"**🔄 TRADEABLE ROLES:**\n" + "\n".join(tradeable_roles) + "\n\n"
+            if tradeable_roles_list:
+                inventory_text += f"**🔄 TRADEABLE ROLES:**\n" + "\n".join(tradeable_roles_list) + "\n\n"
 
-            if sellable_roles:
-                inventory_text += f"**💰 SELLABLE ROLES:**\n" + "\n".join(sellable_roles) + "\n"
+            if sellable_roles_list:
+                inventory_text += f"**💰 SELLABLE ROLES:**\n" + "\n".join(sellable_roles_list) + "\n"
 
-            if not tradeable_roles and not sellable_roles:
+            if not tradeable_roles_list and not sellable_roles_list:
                 inventory_text += "No tradeable or sellable roles.\n"
 
             inventory_text += f"\n*Use `!trade @user`, `!sell <code>`*"
@@ -475,7 +503,6 @@ def start_bot():
                 await message.reply(f"❌ **{role_info['role_name']}** is not sellable.")
                 return
 
-            # Remove the role from user
             try:
                 member = message.guild.get_member(uid)
                 role = message.guild.get_role(role_info["role_id"])
@@ -492,70 +519,219 @@ def start_bot():
             await message.reply(f"✅ Sold **{role_info['role_name']}** for **{sell_price} Coins**!")
             return
 
-        if content_lower == "!statussettings":
-            if uid not in user_trade_settings:
-                user_trade_settings[uid] = {"accept_trades": "all"}
+        # ===================================================
+        # TRADING SYSTEM - TRADEABLE ROLES
+        # ===================================================
 
-            current_setting = user_trade_settings[uid].get("accept_trades", "all")
+        if content_lower.startswith("!trade"):
+            if not message.mentions:
+                await message.reply("⚠️ Usage: `!trade @user`")
+                return
+            
+            target_member = message.mentions[0]
+            if target_member.id == uid:
+                await message.reply("💀 You cannot trade with yourself.")
+                return
+            if target_member.bot:
+                await message.reply("❌ Bots cannot trade.")
+                return
+
+            # Get tradeable roles the target has
+            target_tradeable_roles = []
+            for role in target_member.roles:
+                if not role.is_default():
+                    for trade_code, trade_info in tradeable_roles.items():
+                        if trade_info["role_id"] == role.id:
+                            target_tradeable_roles.append((role, trade_code, trade_info))
+                            break
+
+            if not target_tradeable_roles:
+                await message.reply(f"❌ **{target_member.display_name}** has no tradeable roles.")
+                return
+
+            roles_list_str = "\n".join([f"• `{info['role_name']}`" for role, code, info in target_tradeable_roles])
+            pending_takes[uid] = {"target_member": target_member, "guild": message.guild, "tradeable_roles": target_tradeable_roles}
+            
             await message.reply(
-                f"⚙️ **TRADE STATUS SETTINGS**\n"
-                f"━━━━━━━━━━━━━━━━━━━━━━\n"
-                f"Current: **{current_setting.upper()}**\n\n"
-                f"*Type a command to change:*\n"
-                f"`!trade_all` - Accept from everyone\n"
-                f"`!trade_friends` - Accept from friends only\n"
-                f"`!trade_none` - Don't accept trades"
+                f"**Choose a role to take** from **{target_member.display_name}**:\n"
+                f"{roles_list_str}\n\n"
+                f"*Type `!take <role name>` to proceed.*"
             )
             return
 
-        if content_lower == "!trade_all":
-            user_trade_settings[uid] = {"accept_trades": "all"}
-            save_trade_settings()
-            await message.reply("✅ You will now accept trades from **everyone**.")
+        if content_lower.startswith("!take "):
+            if uid not in pending_takes:
+                await message.reply("❌ Run `!trade @user` first.")
+                return
+
+            role_query = content[6:].strip().lower()
+            trade_context = pending_takes[uid]
+            target_member = trade_context["target_member"]
+            guild = trade_context["guild"]
+            tradeable_roles_list = trade_context["tradeable_roles"]
+
+            matched_role = None
+            matched_info = None
+            for role, code, info in tradeable_roles_list:
+                if info["role_name"].lower() == role_query:
+                    matched_role = role
+                    matched_info = info
+                    break
+
+            if not matched_role:
+                await message.reply(f"❌ Role not found. Type the exact name displayed.")
+                return
+
+            initiator_member = guild.get_member(uid)
+            initiator_roles = [r for r in initiator_member.roles if not r.is_default()]
+            if not initiator_roles:
+                await message.reply("❌ You have no roles to offer back.")
+                del pending_takes[uid]
+                return
+
+            # Get user's tradeable roles
+            my_tradeable_roles = []
+            for role in initiator_roles:
+                for trade_code, trade_info in tradeable_roles.items():
+                    if trade_info["role_id"] == role.id:
+                        my_tradeable_roles.append((role, trade_code, trade_info))
+                        break
+
+            if not my_tradeable_roles:
+                await message.reply("❌ You have no tradeable roles.")
+                del pending_takes[uid]
+                return
+
+            my_roles_str = "\n".join([f"• `{info['role_name']}`" for role, code, info in my_tradeable_roles])
+            pending_gives[uid] = {
+                "target_member": target_member,
+                "guild": guild,
+                "take_role": matched_role,
+                "my_tradeable_roles": my_tradeable_roles
+            }
+            del pending_takes[uid]
+
+            await message.reply(
+                f"🔒 Selected: **{matched_info['role_name']}**.\n"
+                f"**What will you give?** Pick one of your tradeable roles:\n"
+                f"{my_roles_str}\n\n"
+                f"*Type `!give <role name>` to proceed.*"
+            )
             return
 
-        if content_lower == "!trade_friends":
-            user_trade_settings[uid] = {"accept_trades": "friends"}
-            save_trade_settings()
-            await message.reply("✅ You will now accept trades from **friends only**.")
+        if content_lower.startswith("!give "):
+            if uid not in pending_gives:
+                await message.reply("❌ Run `!trade @user` first.")
+                return
+
+            role_query = content[6:].strip().lower()
+            context = pending_gives[uid]
+            target_member = context["target_member"]
+            guild = context["guild"]
+            take_role = context["take_role"]
+            my_tradeable_roles = context["my_tradeable_roles"]
+
+            matched_give_role = None
+            matched_give_info = None
+            for role, code, info in my_tradeable_roles:
+                if info["role_name"].lower() == role_query:
+                    matched_give_role = role
+                    matched_give_info = info
+                    break
+
+            if not matched_give_role:
+                await message.reply("❌ Role not found. Type the exact name displayed.")
+                return
+
+            # Send trade proposal to target
+            initiator_member = guild.get_member(uid)
+            active_trades[target_member.id] = {
+                "initiator_id": uid,
+                "channel_id": message.channel.id,
+                "take_role_id": take_role.id,
+                "take_role_name": take_role.name,
+                "give_role_id": matched_give_role.id,
+                "give_role_name": matched_give_role.name,
+                "guild_id": guild.id
+            }
+            del pending_gives[uid]
+
+            try:
+                await target_member.send(
+                    f"🔔 **Incoming Role Trade Request!**\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"👤 **{initiator_member.display_name}** wants to trade with you.\n\n"
+                    f"📤 They will **TAKE**: `{take_role.name}`\n"
+                    f"📥 They will **GIVE**: `{matched_give_role.name}`\n"
+                    f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                    f"👉 *Type `!agree` to confirm, or `!decline` to cancel.*"
+                )
+                await message.reply(f"✅ Trade proposal sent to **{target_member.display_name}**!")
+            except discord.Forbidden:
+                await message.reply(f"❌ Cannot send DM to **{target_member.display_name}**.")
+                del active_trades[target_member.id]
             return
 
-        if content_lower == "!trade_none":
-            user_trade_settings[uid] = {"accept_trades": "none"}
-            save_trade_settings()
-            await message.reply("✅ You will **not accept any trades**.")
-            return
+        # DM Trade Response
+        if isinstance(message.channel, discord.DMChannel):
+            content_lower = message.content.strip().lower()
+            target_id = message.author.id
 
-        # Admin !info command
-        if content_lower.startswith("!info"):
-            if uid == 1507727597428146317:
-                parts = content.split()
-                if len(parts) < 2:
-                    await message.reply("⚠️ Usage: `!info <user_id>`")
-                    return
-                try:
-                    target_id = int(parts[1])
-                    t_coins = get_coins(target_id)
-                    t_limit = user_limits.get(target_id, DEFAULT_LIMIT)
+            if content_lower in ["!agree", "!decline"]:
+                if target_id in active_trades:
+                    trade_data = active_trades[target_id]
+                    guild = bot.get_guild(trade_data["guild_id"])
+                    origin_channel = bot.get_channel(trade_data["channel_id"])
                     
-                    active_abilities = []
-                    if check_permission(target_id, "vc_access"): active_abilities.append("Force VC Join (`vc`)")
-                    if check_permission(target_id, "stealth_pass"): active_abilities.append("Stealth Pass (`stealth`)")
-                    if check_permission(target_id, "friendship"): active_abilities.append("Friendship status (`friendship`)")
+                    if not guild:
+                        await message.reply("❌ Error: Server not found.")
+                        return
+
+                    initiator = guild.get_member(trade_data["initiator_id"])
+                    target_member = guild.get_member(target_id)
+                    take_role = guild.get_role(trade_data["take_role_id"])
+                    give_role = guild.get_role(trade_data["give_role_id"])
+
+                    if content_lower == "!decline":
+                        await message.reply("🛑 You declined the trade.")
+                        if initiator:
+                            try:
+                                await initiator.send(f"❌ **{target_member.display_name}** declined your trade.")
+                            except: pass
+                        if origin_channel:
+                            await origin_channel.send(f"❌ <@{target_member.id}> declined the trade.")
+                        del active_trades[target_id]
+                        return
+
+                    if not initiator or not target_member or not take_role or not give_role:
+                        await message.reply("❌ Error: Trade data invalid.")
+                        del active_trades[target_id]
+                        return
+
+                    try:
+                        await target_member.remove_roles(take_role, reason="Trade executed.")
+                        await target_member.add_roles(give_role, reason="Trade executed.")
+                        
+                        await initiator.remove_roles(give_role, reason="Trade executed.")
+                        await initiator.add_roles(take_role, reason="Trade executed.")
+
+                        await message.reply(f"✅ Trade complete! You got **{take_role.name}**!")
+                        
+                        try:
+                            await initiator.send(f"🎉 Trade approved! You got **{take_role.name}**!")
+                        except: pass
+                        
+                        if origin_channel:
+                            await origin_channel.send(f"🤝 **Trade Complete!** <@{initiator.id}> and <@{target_member.id}> swapped roles!")
                     
-                    abilities_str = ", ".join(active_abilities) if active_abilities else "None"
+                    except discord.Forbidden:
+                        await message.reply("❌ Permission Error: I can't modify roles.")
+                        if origin_channel:
+                            await origin_channel.send(f"❌ Trade failed: Permission issue.")
                     
-                    await message.reply(
-                        f"📊 **User Profile for ID: {target_id}**\n"
-                        f"━━━━━━━━━━━━━━━━━━\n"
-                        f"🪙 Coins Balance: **{t_coins}**\n"
-                        f"📉 Message Limit: **{t_limit}**\n"
-                        f"✨ Unlocked Abilities: *{abilities_str}*"
-                    )
-                except ValueError:
-                    await message.reply("❌ Invalid User ID provided.")
-            else:
-                await message.reply("❌ Access Denied: Admin only.")
+                    del active_trades[target_id]
+                else:
+                    await message.reply("❌ No active trades.")
             return
 
         if content_lower in ["!balance", "!wallet", "!cash"]:
@@ -792,25 +968,25 @@ def gui_add_limit():
         amount = int(limit_amount_entry.get())
         user_limits[uid] = user_limits.get(uid, DEFAULT_LIMIT) + amount
         save_economy()
-        messagebox.showinfo("Limit Adjuster", f"Limit for {uid}: {user_limits[uid]}")
+        messagebox.showinfo("Limit", f"User {uid}: {user_limits[uid]}")
     except: messagebox.showerror("Error", "Invalid inputs.")
 
 def gui_wipe_limits():
-    if messagebox.askyesno("Warning", "Reset ALL limits to default (17)?"):
+    if messagebox.askyesno("Warning", "Reset ALL limits?"):
         user_limits.clear()
         save_economy()
-        messagebox.showinfo("Success", "Limits cleared.")
+        messagebox.showinfo("Success", "Cleared.")
 
 def gui_add_coins():
     try:
         uid = int(coin_user_entry.get())
         amount = int(coin_amount_entry.get())
         add_coins(uid, amount)
-        messagebox.showinfo("Economy", f"User {uid}: {get_coins(uid)} coins")
+        messagebox.showinfo("Coins", f"User {uid}: {get_coins(uid)}")
     except: messagebox.showerror("Error", "Invalid inputs.")
 
 def gui_wipe_economy():
-    if messagebox.askyesno("Database Warning", "Wipe all wallets?"):
+    if messagebox.askyesno("Warning", "Wipe wallets?"):
         global user_wallets, user_permissions, user_limits
         user_wallets.clear()
         user_permissions.clear()
@@ -818,20 +994,27 @@ def gui_wipe_economy():
         save_economy()
         messagebox.showinfo("Success", "Cleared.")
 
-def gui_add_role():
+def gui_update_personality():
+    global BOT_PERSONALITY
+    BOT_PERSONALITY = personality_text.get("1.0", tk.END).strip()
+    if not BOT_PERSONALITY:
+        BOT_PERSONALITY = "You are XBot. No AI assistant behavior."
+    save_personality()
+    messagebox.showinfo("Personality", "Updated!")
+
+def gui_add_shop_role():
     try:
-        code = role_code_entry.get().strip()
-        role_id_str = role_id_entry.get().strip()
-        price_str = role_price_entry.get().strip()
+        code = shop_code_entry.get().strip()
+        role_id_str = shop_role_id_entry.get().strip()
+        role_name = shop_role_name_entry.get().strip()
+        price_str = shop_price_entry.get().strip()
         
-        if not code or not role_id_str or not price_str:
+        if not all([code, role_id_str, role_name, price_str]):
             messagebox.showerror("Error", "All fields required.")
             return
         
         role_id = int(role_id_str)
         price = int(price_str)
-        tradeable = tradeable_var.get()
-        sellable = sellable_var.get()
         
         if code in role_shop:
             messagebox.showerror("Error", f"Code `{code}` exists.")
@@ -839,61 +1022,134 @@ def gui_add_role():
         
         role_shop[code] = {
             "role_id": role_id,
-            "role_name": f"Role {code}",
+            "role_name": role_name,
             "price": price,
-            "tradeable": tradeable,
-            "sellable": sellable
+            "tradeable": False,
+            "sellable": False
         }
         save_role_shop()
         
-        role_code_entry.delete(0, tk.END)
-        role_id_entry.delete(0, tk.END)
-        role_price_entry.delete(0, tk.END)
-        tradeable_var.set(False)
-        sellable_var.set(False)
+        shop_code_entry.delete(0, tk.END)
+        shop_role_id_entry.delete(0, tk.END)
+        shop_role_name_entry.delete(0, tk.END)
+        shop_price_entry.delete(0, tk.END)
         
-        refresh_role_list()
-        messagebox.showinfo("Success", f"Role `{code}` added!")
+        refresh_shop_list()
+        messagebox.showinfo("Success", f"Added `{code}`")
     except ValueError:
         messagebox.showerror("Error", "Invalid values.")
 
-def gui_remove_role():
+def gui_remove_shop_role():
     try:
-        code = remove_role_entry.get().strip()
+        code = remove_shop_entry.get().strip()
         if code not in role_shop:
             messagebox.showerror("Error", f"Code `{code}` not found.")
             return
         
         del role_shop[code]
         save_role_shop()
-        remove_role_entry.delete(0, tk.END)
-        refresh_role_list()
+        remove_shop_entry.delete(0, tk.END)
+        refresh_shop_list()
         messagebox.showinfo("Success", f"Removed `{code}`")
     except Exception as e:
         messagebox.showerror("Error", str(e))
 
-def refresh_role_list():
-    role_listbox.delete(0, tk.END)
+def refresh_shop_list():
+    shop_listbox.delete(0, tk.END)
     for code, info in sorted(role_shop.items()):
-        trade_str = "T" if info.get("tradeable", False) else "-"
-        sell_str = "S" if info.get("sellable", False) else "-"
-        role_listbox.insert(tk.END, f"[{code}] ID:{info['role_id']} {info['price']}c ({trade_str}{sell_str})")
+        shop_listbox.insert(tk.END, f"[{code}] {info['role_name']} - {info['price']}c")
 
-# Initialize GUI
+def gui_add_tradeable_role():
+    try:
+        code = trade_code_entry.get().strip()
+        role_id_str = trade_role_id_entry.get().strip()
+        role_name = trade_role_name_entry.get().strip()
+        
+        if not all([code, role_id_str, role_name]):
+            messagebox.showerror("Error", "All fields required.")
+            return
+        
+        role_id = int(role_id_str)
+        
+        if code in tradeable_roles:
+            messagebox.showerror("Error", f"Code `{code}` exists.")
+            return
+        
+        tradeable_roles[code] = {
+            "role_id": role_id,
+            "role_name": role_name,
+            "tradeable": True
+        }
+        save_tradeable_roles()
+        
+        trade_code_entry.delete(0, tk.END)
+        trade_role_id_entry.delete(0, tk.END)
+        trade_role_name_entry.delete(0, tk.END)
+        
+        refresh_tradeable_list()
+        messagebox.showinfo("Success", f"Added tradeable role `{code}`")
+    except ValueError:
+        messagebox.showerror("Error", "Invalid values.")
+
+def gui_remove_tradeable_role():
+    try:
+        code = remove_trade_entry.get().strip()
+        if code not in tradeable_roles:
+            messagebox.showerror("Error", f"Code `{code}` not found.")
+            return
+        
+        del tradeable_roles[code]
+        save_tradeable_roles()
+        remove_trade_entry.delete(0, tk.END)
+        refresh_tradeable_list()
+        messagebox.showinfo("Success", f"Removed tradeable role `{code}`")
+    except Exception as e:
+        messagebox.showerror("Error", str(e))
+
+def refresh_tradeable_list():
+    tradeable_listbox.delete(0, tk.END)
+    for code, info in sorted(tradeable_roles.items()):
+        tradeable_listbox.insert(tk.END, f"[{code}] {info['role_name']}")
+
+# Initialize GUI with Scrollable Canvas
 root = tk.Tk()
 root.title("XBot Dashboard")
-root.geometry("500x700")
+root.geometry("600x800")
 
-# --- Setup Configuration ---
-setup_frame = tk.LabelFrame(root, text=" Bot Config ")
+# Create main frame with scrollbar
+main_frame = tk.Frame(root)
+main_frame.pack(fill="both", expand=True)
+
+canvas = tk.Canvas(main_frame, highlightthickness=0)
+scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+scrollable_frame = tk.Frame(canvas)
+
+scrollable_frame.bind(
+    "<Configure>",
+    lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+)
+
+canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+canvas.configure(yscrollcommand=scrollbar.set)
+
+canvas.pack(side="left", fill="both", expand=True)
+scrollbar.pack(side="right", fill="y")
+
+# Allow mouse wheel scrolling
+def _on_mousewheel(event):
+    canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+# --- Bot Config ---
+setup_frame = tk.LabelFrame(scrollable_frame, text=" Bot Config ")
 setup_frame.pack(fill="x", padx=8, pady=3)
 
-tk.Label(setup_frame, text="Token:").grid(row=0, column=0, sticky="w", padx=3, pady=1)
-token_entry = tk.Entry(setup_frame, width=35, show="*")
+tk.Label(setup_frame, text="Token:", font=("Arial", 8)).grid(row=0, column=0, sticky="w", padx=3, pady=1)
+token_entry = tk.Entry(setup_frame, width=35, show="*", font=("Arial", 8))
 token_entry.grid(row=0, column=1, padx=3, pady=1)
 
-tk.Label(setup_frame, text="API Key:").grid(row=1, column=0, sticky="w", padx=3, pady=1)
-key_entry = tk.Entry(setup_frame, width=35, show="*")
+tk.Label(setup_frame, text="API Key:", font=("Arial", 8)).grid(row=1, column=0, sticky="w", padx=3, pady=1)
+key_entry = tk.Entry(setup_frame, width=35, show="*", font=("Arial", 8))
 key_entry.grid(row=1, column=1, padx=3, pady=1)
 
 def start_clicked():
@@ -908,18 +1164,18 @@ def start_clicked():
 
 btn_frame = tk.Frame(setup_frame)
 btn_frame.grid(row=2, column=0, columnspan=2, pady=2)
-tk.Button(btn_frame, text="Start", bg="green", fg="white", width=10, command=start_clicked).pack(side="left", padx=2)
-tk.Button(btn_frame, text="Stop", bg="red", fg="white", width=10, command=stop_bot).pack(side="left", padx=2)
+tk.Button(btn_frame, text="Start", bg="green", fg="white", width=10, font=("Arial", 8), command=start_clicked).pack(side="left", padx=2)
+tk.Button(btn_frame, text="Stop", bg="red", fg="white", width=10, font=("Arial", 8), command=stop_bot).pack(side="left", padx=2)
 
-# --- Behavior Modes ---
-mode_frame = tk.LabelFrame(root, text=" Modes ")
+# --- Modes ---
+mode_frame = tk.LabelFrame(scrollable_frame, text=" Modes ")
 mode_frame.pack(fill="x", padx=8, pady=3)
-tk.Button(mode_frame, text="Normal", width=10, command=lambda: set_mode("normal")).pack(side="left", expand=True, padx=1)
-tk.Button(mode_frame, text="Chill", width=10, command=lambda: set_mode("chill")).pack(side="left", expand=True, padx=1)
-tk.Button(mode_frame, text="Aggressive", width=10, command=lambda: set_mode("aggressive")).pack(side="left", expand=True, padx=1)
+tk.Button(mode_frame, text="Normal", width=10, font=("Arial", 8), command=lambda: set_mode("normal")).pack(side="left", expand=True, padx=1)
+tk.Button(mode_frame, text="Chill", width=10, font=("Arial", 8), command=lambda: set_mode("chill")).pack(side="left", expand=True, padx=1)
+tk.Button(mode_frame, text="Aggressive", width=10, font=("Arial", 8), command=lambda: set_mode("aggressive")).pack(side="left", expand=True, padx=1)
 
 # --- Management ---
-mgmt_frame = tk.Frame(root)
+mgmt_frame = tk.Frame(scrollable_frame)
 mgmt_frame.pack(fill="x", padx=8, pady=3)
 
 lim_lf = tk.LabelFrame(mgmt_frame, text=" Limits ")
@@ -950,54 +1206,98 @@ coin_amount_entry.pack(padx=2, pady=1)
 tk.Button(econ_lf, text="Add/Remove", bg="gold", font=("Arial", 7), command=gui_add_coins).pack(fill="x", padx=2, pady=1)
 tk.Button(econ_lf, text="Wipe", bg="darkred", fg="white", font=("Arial", 7), command=gui_wipe_economy).pack(fill="x", padx=2, pady=1)
 
-# --- ROLE SHOP CONFIGURATION ---
-role_shop_frame = tk.LabelFrame(root, text=" Role Shop Manager ")
-role_shop_frame.pack(fill="both", expand=True, padx=8, pady=3)
+# --- PERSONALITY ---
+pers_frame = tk.LabelFrame(scrollable_frame, text=" Bot Personality ")
+pers_frame.pack(fill="x", padx=8, pady=3)
 
-add_role_frame = tk.LabelFrame(role_shop_frame, text=" Add Role ", font=("Arial", 8))
-add_role_frame.pack(fill="x", padx=2, pady=2)
+personality_text = tk.Text(pers_frame, height=4, width=60, font=("Arial", 8))
+personality_text.insert("1.0", BOT_PERSONALITY)
+personality_text.pack(padx=2, pady=2)
 
-tk.Label(add_role_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
-role_code_entry = tk.Entry(add_role_frame, width=12, font=("Arial", 8))
-role_code_entry.pack(padx=2, pady=1)
+tk.Button(pers_frame, text="Save Personality", bg="purple", fg="white", font=("Arial", 8), command=gui_update_personality).pack(fill="x", padx=2, pady=1)
 
-tk.Label(add_role_frame, text="Role ID:", font=("Arial", 8)).pack(anchor="w", padx=2)
-role_id_entry = tk.Entry(add_role_frame, width=12, font=("Arial", 8))
-role_id_entry.pack(padx=2, pady=1)
+# --- ROLE SHOP ---
+shop_frame = tk.LabelFrame(scrollable_frame, text=" Role Shop Manager ")
+shop_frame.pack(fill="both", expand=True, padx=8, pady=3)
 
-tk.Label(add_role_frame, text="Price:", font=("Arial", 8)).pack(anchor="w", padx=2)
-role_price_entry = tk.Entry(add_role_frame, width=12, font=("Arial", 8))
-role_price_entry.pack(padx=2, pady=1)
+add_shop_frame = tk.LabelFrame(shop_frame, text=" Add Role ", font=("Arial", 8))
+add_shop_frame.pack(fill="x", padx=2, pady=2)
 
-tradeable_var = tk.BooleanVar()
-sellable_var = tk.BooleanVar()
+tk.Label(add_shop_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
+shop_code_entry = tk.Entry(add_shop_frame, width=12, font=("Arial", 8))
+shop_code_entry.pack(padx=2, pady=1)
 
-tk.Checkbutton(add_role_frame, text="Tradeable", variable=tradeable_var, font=("Arial", 8)).pack(anchor="w", padx=2)
-tk.Checkbutton(add_role_frame, text="Sellable", variable=sellable_var, font=("Arial", 8)).pack(anchor="w", padx=2)
+tk.Label(add_shop_frame, text="Role ID:", font=("Arial", 8)).pack(anchor="w", padx=2)
+shop_role_id_entry = tk.Entry(add_shop_frame, width=12, font=("Arial", 8))
+shop_role_id_entry.pack(padx=2, pady=1)
 
-tk.Button(add_role_frame, text="Add", bg="lightgreen", font=("Arial", 8), command=gui_add_role).pack(fill="x", padx=2, pady=1)
+tk.Label(add_shop_frame, text="Role Name:", font=("Arial", 8)).pack(anchor="w", padx=2)
+shop_role_name_entry = tk.Entry(add_shop_frame, width=12, font=("Arial", 8))
+shop_role_name_entry.pack(padx=2, pady=1)
 
-# Remove Role Section
-remove_role_frame = tk.LabelFrame(role_shop_frame, text=" Remove Role ", font=("Arial", 8))
-remove_role_frame.pack(fill="x", padx=2, pady=2)
+tk.Label(add_shop_frame, text="Price:", font=("Arial", 8)).pack(anchor="w", padx=2)
+shop_price_entry = tk.Entry(add_shop_frame, width=12, font=("Arial", 8))
+shop_price_entry.pack(padx=2, pady=1)
 
-tk.Label(remove_role_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
-remove_role_entry = tk.Entry(remove_role_frame, width=12, font=("Arial", 8))
-remove_role_entry.pack(padx=2, pady=1)
+tk.Button(add_shop_frame, text="Add", bg="lightgreen", font=("Arial", 8), command=gui_add_shop_role).pack(fill="x", padx=2, pady=1)
 
-tk.Button(remove_role_frame, text="Remove", bg="lightcoral", font=("Arial", 8), command=gui_remove_role).pack(fill="x", padx=2, pady=1)
+remove_shop_frame = tk.LabelFrame(shop_frame, text=" Remove ", font=("Arial", 8))
+remove_shop_frame.pack(fill="x", padx=2, pady=2)
 
-# Role List Section
-list_frame = tk.LabelFrame(role_shop_frame, text=" Roles ", font=("Arial", 8))
-list_frame.pack(fill="both", expand=True, padx=2, pady=2)
+tk.Label(remove_shop_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
+remove_shop_entry = tk.Entry(remove_shop_frame, width=12, font=("Arial", 8))
+remove_shop_entry.pack(padx=2, pady=1)
 
-role_listbox = tk.Listbox(list_frame, height=6, font=("Arial", 7))
-role_listbox.pack(fill="both", expand=True, padx=2, pady=2)
+tk.Button(remove_shop_frame, text="Remove", bg="lightcoral", font=("Arial", 8), command=gui_remove_shop_role).pack(fill="x", padx=2, pady=1)
 
-refresh_role_list()
+list_shop_frame = tk.LabelFrame(shop_frame, text=" Roles ", font=("Arial", 8))
+list_shop_frame.pack(fill="both", expand=True, padx=2, pady=2)
+
+shop_listbox = tk.Listbox(list_shop_frame, height=5, font=("Arial", 7))
+shop_listbox.pack(fill="both", expand=True, padx=2, pady=2)
+
+refresh_shop_list()
+
+# --- TRADEABLE ROLES ---
+trade_frame = tk.LabelFrame(scrollable_frame, text=" Tradeable Roles Manager ")
+trade_frame.pack(fill="both", expand=True, padx=8, pady=3)
+
+add_trade_frame = tk.LabelFrame(trade_frame, text=" Add Role ", font=("Arial", 8))
+add_trade_frame.pack(fill="x", padx=2, pady=2)
+
+tk.Label(add_trade_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
+trade_code_entry = tk.Entry(add_trade_frame, width=12, font=("Arial", 8))
+trade_code_entry.pack(padx=2, pady=1)
+
+tk.Label(add_trade_frame, text="Role ID:", font=("Arial", 8)).pack(anchor="w", padx=2)
+trade_role_id_entry = tk.Entry(add_trade_frame, width=12, font=("Arial", 8))
+trade_role_id_entry.pack(padx=2, pady=1)
+
+tk.Label(add_trade_frame, text="Role Name:", font=("Arial", 8)).pack(anchor="w", padx=2)
+trade_role_name_entry = tk.Entry(add_trade_frame, width=12, font=("Arial", 8))
+trade_role_name_entry.pack(padx=2, pady=1)
+
+tk.Button(add_trade_frame, text="Add", bg="lightgreen", font=("Arial", 8), command=gui_add_tradeable_role).pack(fill="x", padx=2, pady=1)
+
+remove_trade_frame = tk.LabelFrame(trade_frame, text=" Remove ", font=("Arial", 8))
+remove_trade_frame.pack(fill="x", padx=2, pady=2)
+
+tk.Label(remove_trade_frame, text="Code:", font=("Arial", 8)).pack(anchor="w", padx=2)
+remove_trade_entry = tk.Entry(remove_trade_frame, width=12, font=("Arial", 8))
+remove_trade_entry.pack(padx=2, pady=1)
+
+tk.Button(remove_trade_frame, text="Remove", bg="lightcoral", font=("Arial", 8), command=gui_remove_tradeable_role).pack(fill="x", padx=2, pady=1)
+
+list_trade_frame = tk.LabelFrame(trade_frame, text=" Tradeable Roles ", font=("Arial", 8))
+list_trade_frame.pack(fill="both", expand=True, padx=2, pady=2)
+
+tradeable_listbox = tk.Listbox(list_trade_frame, height=5, font=("Arial", 7))
+tradeable_listbox.pack(fill="both", expand=True, padx=2, pady=2)
+
+refresh_tradeable_list()
 
 # --- Utilities ---
-util_frame = tk.LabelFrame(root, text=" Utils ")
+util_frame = tk.LabelFrame(scrollable_frame, text=" Utils ")
 util_frame.pack(fill="x", padx=8, pady=3)
 tk.Button(util_frame, text="Say", width=8, font=("Arial", 8), command=instant_say).pack(side="left", expand=True, padx=1)
 tk.Button(util_frame, text="Spam", width=8, font=("Arial", 8), command=spam_message).pack(side="left", expand=True, padx=1)
